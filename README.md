@@ -35,6 +35,9 @@ The build downloads third-party sources into the workflow temp work root (`$RUNN
   - enables GCC tree vectorization for the 10-bit motion-compensation translation unit on `x86_64` while keeping the generic SSE4.x baseline and the global `-fno-tree-vectorize` policy for every other object,
   - adds AVX2 luma and chroma interpolation kernels for 10-bit AVS2 and selects them through the existing runtime CPUID dispatch,
   - preserves the existing scalar motion-compensation fallback for CPUs without AVX2.
+- [`patches/davs2-10bit/0006-preprocess-buffered-bitstream-on-eof.patch`](./patches/davs2-10bit/0006-preprocess-buffered-bitstream-on-eof.patch)
+  - removes AVS2 pseudo start-code bits from the buffered bitstream before EOF decoding, matching the normal packet path and preventing tail-frame corruption when a stream ends without a sequence-end code,
+  - applies to all GPL targets, including Linux musl; explicit seek resets remain separate.
 - `patches/davs2-10bit/aarch64/*.patch`
   - enables AArch64 NEON detection, pixel operations, motion compensation, deblocking and intra prediction for macOS arm64, Linux arm64 and Windows arm64 builds,
   - preserves compiler vectorization and targets the Apple M1 baseline rather than the build machine's CPU on macOS; Linux and Windows arm64 builds use the generic NEON settings.
