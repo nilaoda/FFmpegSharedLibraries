@@ -14117,7 +14117,7 @@ new file mode 100644
 index 0000000..673a269
 --- /dev/null
 +++ b/libavcodec/libcavs.c
-@@ -0,0 +1,18598 @@
+@@ -0,0 +1,18604 @@
 +#include "config.h"
 +#ifdef _WIN32
 +#define SYS_WINDOWS 1
@@ -32710,6 +32710,12 @@ index 0000000..673a269
 +    return ((cavs_decoder *)p_decoder)->output_serial;
 +}
 +
++int cavs_decoder_delayed_frame_type(void *p_decoder)
++{
++    cavs_decoder *p = (cavs_decoder *)p_decoder;
++    return p->p_save[1] ? (int)p->p_save[1]->i_code_type : -1;
++}
++
 +int cavs_decoder_output_field_info(void *p_decoder, int *top_field_first)
 +{
 +    cavs_decoder *p = p_decoder;
@@ -32721,7 +32727,7 @@ new file mode 100644
 index 0000000..c7d4027
 --- /dev/null
 +++ b/libavcodec/libcavs.h
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,170 @@
 +/*****************************************************************************
 +* libcavs.h: the header file of avs/avs+ decoder
 +*****************************************************************************
@@ -32813,6 +32819,8 @@ index 0000000..c7d4027
 +}cavs_param;
 +
 +uint64_t cavs_decoder_output_serial(void *p_decoder);
++/* 排空时待输出的最后一个参考帧的类型（I-0, P-1, B-2），没有时为 -1 */
++int cavs_decoder_delayed_frame_type(void *p_decoder);
 +int cavs_decoder_output_field_info(void *p_decoder, int *top_field_first);
 +
 +/* creat handle of decoder */
@@ -32895,7 +32903,7 @@ new file mode 100644
 index 0000000..8c7b1a1
 --- /dev/null
 +++ b/libavcodec/libcavsdec.c
-@@ -0,0 +1,1007 @@
+@@ -0,0 +1,1028 @@
 +/*
 + * Chinese AVS video (AVS1-P2, JiZhun profile, frame and field) decoder.
 + * Chinese AVS video (AVS1-P16, GuanDian profile, frame and field) decoder.
@@ -33008,6 +33016,8 @@ index 0000000..8c7b1a1
 +    int output_type; /* mark type of output frame */
 +    int b_delay_frame;
 +    int b_last_delay_frame;
++    int b_delayed_reference_out; ///< 本次排空已输出最后一个参考帧
++    uint64_t flush_serial;       ///< 上次清空时的 input_serial；相等说明清空后还没送入画面
 +
 +    int64_t last_packet_pos;
 +    /* Fixed metadata history; never retain encoded packet payloads. */
@@ -33058,6 +33068,7 @@ index 0000000..8c7b1a1
 +    /* init probe flag */
 +    h->b_probe_flag = 0;
 +    h->b_last_delay_frame = 0;
++    h->b_delayed_reference_out = 0;
 +    h->b_delay_frame = 0;
 +
 +    h->last_frame_error= 0;
@@ -33380,6 +33391,8 @@ index 0000000..8c7b1a1
 +    AVSContext *h = avctx->priv_data;
 +    h->got_keyframe = 0;
 +    h->b_last_delay_frame = 0;
++    h->b_delayed_reference_out = 0;
++    h->flush_serial = h->input_serial;
 +    h->b_delay_frame = 0;
 +    h->last_frame_error = 0;
 +    h->last_packet_pos = -1;
@@ -33608,15 +33621,31 @@ index 0000000..8c7b1a1
 +            }
 +        }
 +
-+        if (!h->low_delay && h->DPB[0].f->data[0]) {
-+            if(cavs_out_delay_frame_end( h->p_decoder, h->param.p_out_yuv) )
++        /* 有 B 帧时参考帧延后一帧输出，最后一个参考帧要在排空时取出。清空后只解了一个参考帧时此前没有
++         * 输出过画面，DPB[0] 是空的，所以不以它为前提；改用本帧自己的包属性，时间戳和帧类型才准确。 */
++        if (!h->low_delay && !h->b_delayed_reference_out && h->input_serial != h->flush_serial) {
++            int type = cavs_decoder_delayed_frame_type( h->p_decoder );
++
++            h->b_delayed_reference_out = 1;
++            if( type >= 0 && cavs_out_delay_frame_end( h->p_decoder, h->param.p_out_yuv) )
 +            {
++                av_frame_unref(h->cur.f);
++                av_packet_unref(&h->cur.pkt);
++                if ((ret = ff_get_buffer(h->avctx, h->cur.f, AV_GET_BUFFER_FLAG_REF)) < 0)
++                    return ret;
 +
-+                decoder_get_cur_frame( h->DPB[0].f, &h->param );
++                decoder_get_cur_frame( h->cur.f, &h->param );
++                h->cur.f->pict_type = type == 0 ? AV_PICTURE_TYPE_I :
++                                      type == 1 ? AV_PICTURE_TYPE_P : AV_PICTURE_TYPE_B;
++                /* 包属性已随清空失效时，这是清空前留下的画面，不输出。 */
++                if (cavs_set_output_packet(h, &h->cur) < 0) {
++                    av_frame_unref(h->cur.f);
++                    return 0;
++                }
 +                *got_frame = 1;
-+                av_frame_move_ref(frame, h->DPB[0].f);
++                av_frame_move_ref(frame, h->cur.f);
 +
-+                if ((ret = cavs_finalize_output_frame(h, frame, &h->DPB[0])) < 0) {
++                if ((ret = cavs_finalize_output_frame(h, frame, &h->cur)) < 0) {
 +                    av_frame_unref(frame);
 +                    return ret;
 +                }

@@ -59,6 +59,7 @@ flush, clearing DPB/RPS state after seeks while keeping EOF draining separate.
   - vendors the existing native AVS+/DRA decoders and ports their integration to FFmpeg 9,
   - preserves the upstream 9.x CAVS parser's sequence-header parsing,
   - fixes CAVS packet provenance through asynchronous decoding and frame reordering,
+  - outputs the last delayed CAVS reference picture when draining with its own packet timestamp, including when decoding restarts from a keyframe after a flush,
   - exports optional decoder-side byte positions for AVS+/AVS2/AVS3 without restoring the removed `AVFrame.pkt_pos` ABI member.
 
 - [`patches/ffmpeg/0002-av3a-demux-probing.patch`](./patches/ffmpeg/0002-av3a-demux-probing.patch)
