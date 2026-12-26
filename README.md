@@ -85,6 +85,41 @@ flush, clearing DPB/RPS state after seeks while keeping EOF draining separate.
 See [`patches/ffmpeg/README.md`](./patches/ffmpeg/README.md) for source provenance,
 position metadata, allocation behavior and the decoder-specific opaque contract.
 
+## Hardware Decoding and Encoding
+
+`tools/build_hwaccel_runtime.sh` prepares the pinned headers and static archives
+and generates the FFmpeg options for each platform:
+
+| Runtime | Decoding | Encoding |
+| --- | --- | --- |
+| Windows x64 | D3D11VA, DXVA2, NVDEC | NVENC, AMF, QSV, Media Foundation |
+| Windows arm64 | D3D11VA, DXVA2 | Media Foundation |
+| Linux x64/arm64 (glibc) | NVDEC, VAAPI | NVENC, VAAPI |
+| macOS | VideoToolbox | VideoToolbox |
+
+Each encoding API covers H.264, HEVC and AV1, except VideoToolbox, which covers
+H.264, HEVC and ProRes. Whether a codec actually works depends on the GPU and its
+driver, so applications should encode a short clip before offering an encoder. Do this
+with a time limit, because a faulty driver can stop responding.
+
+- Drivers and system media libraries are loaded at runtime. The packages do not
+  contain them and still start on systems without them.
+- NVIDIA codec headers 12.1.14.1 require driver 531.61 (Windows) or 530.41.03
+  (Linux) or later. Newer headers would raise that requirement.
+- On Linux, `libva`, `libva-drm` and `libdrm` are linked through generated stubs
+  that load the system libraries on the first call. FFmpeg checks that they exist
+  when a VAAPI device is opened and returns an error when they do not
+  (`patches/ffmpeg/0010-vaapi-report-missing-libraries.patch`). Drivers are found
+  by the system's own `libva`.
+- The musl packages are fully static, cannot load GPU drivers and contain no
+  hardware codecs.
+- Vendor-specific decoders that are only selectable by name are not registered;
+  decoding uses the hardware acceleration of FFmpeg's own decoders.
+
+`tools/verify_hardware.c` tests the GPU of the current machine without sample
+files. It compares hardware-decoded pictures with software decoding and decodes
+the output of every hardware encoder to compare it with the source.
+
 ## Software Encoding Support
 
 The runtime also provides software encoders for future frame-accurate boundary
@@ -96,10 +131,11 @@ spliced into every source bitstream.
 | --- | --- |
 | H.264 (GPL) | x264 with 8/10-bit YUV and interlaced support; RGB input through libx264rgb |
 | HEVC (GPL) | x265 multilib, with 8/10/12-bit APIs in one static archive |
-| Web video | VP8/VP9 through libvpx, including high-bit-depth VP9; AV1 through libaom |
+| Web video | VP8/VP9 through libvpx, including high-bit-depth VP9; AV1 through SVT-AV1 and libaom |
 | MPEG video | Native MPEG-1, MPEG-2 and MPEG-4 Part 2 |
 | Lossless and intermediate video | FFV1, HuffYUV/FFVHuff, Ut Video, ProRes, DNxHD/DNxHR and raw video |
-| Compressed audio | AAC, AC-3/E-AC-3, MP2 and Opus |
+| Video for AVI files | MS-MPEG4 v2/v3, WMV1/WMV2, Cinepak, DV, MagicYUV, CineForm and ZMBV |
+| Compressed audio | AAC, AC-3/E-AC-3, MP2, MP3 through LAME, Opus, WMA v1/v2 and MS/IMA ADPCM |
 | Lossless audio | FLAC, ALAC, WavPack, TTA and common integer/float PCM formats in both byte orders |
 | Images and subtitles | MJPEG, BMP, TIFF, GIF, ASS, mov_text, SRT, WebVTT, DVB and DVD subtitles |
 
@@ -107,8 +143,12 @@ spliced into every source bitstream.
 
 - x264: `b35605ace3ddf7c1a5d67a2eb553f034aef41d55` (GPL builds only).
 - x265: 4.3 (GPL builds only).
-- libvpx: 1.17.0; libaom: 3.15.3.
-- Opus: 1.6.1.
+- libvpx: 1.17.0; libaom: 3.15.3; SVT-AV1: 4.3.0.
+- Opus: 1.6.1; LAME: 4.1.
+- dav1d: 1.5.5, the preferred AV1 software decoder.
+- zlib: 1.3.2, for TSCC, ZMBV, PNG and other zlib-based codecs and for compressed
+  Matroska and MOV data. Its symbols carry a `z_` prefix so that a static consumer
+  can link another zlib as well.
 
 All three platform scripts consume the same generated FFmpeg encoder options
 and check that every requested encoder is enabled before compilation.
@@ -119,8 +159,9 @@ libraries. The x265 archive combines separately built 8/10/12-bit objects;
 shipping only its 8-bit archive would silently lose high-bit-depth encoding.
 
 The GPL runtimes retain their current GPL configuration. The optional LGPL
-build path excludes x264/x265. No nonfree encoder SDK is introduced. Hardware
-encoding is not enabled by this software encoder list.
+build path excludes x264/x265. No nonfree encoder SDK is introduced.
+
+FFmpeg provides a VC-1/WMV3 decoder but no VC-1 encoder.
 
 AVS/AVS2/AVS3 and Audio Vivid/DRA encoding are not included. The upstream xavs2
 project still lists high-bit-depth and ARM optimization as incomplete work;
@@ -255,8 +296,8 @@ also check codec configuration, packet boundaries and SHA-256 payload hashes.
 Subtitle checks cover decoder/filter availability, actual mov_text decoding, and
 libass output pixels with system fonts, animation, Unicode wrapping and seeking.
 Encoder checks require the software encoder list, round-trip short synthetic
-video through H.264, HEVC, MPEG-2, VP8/VP9 and AV1, and encode/drain in-memory
-AAC, AC-3, MP2, Opus and FLAC audio. High-bit-depth checks include H.264 10-bit,
+video through H.264, HEVC, MPEG-2, MS-MPEG4, WMV2, VP8/VP9 and AV1, and
+encode/drain in-memory AAC, AC-3, MP2, MP3, Opus, FLAC, ADPCM and WMA audio. High-bit-depth checks include H.264 10-bit,
 HEVC 10/12-bit and VP9/AV1 10-bit. H.264 and MPEG-2 also round-trip synthetic
 1920x1080 interlaced video at 25 frames/50 fields per second with both top- and
 bottom-field-first order, checking that decoded frames retain their scan type and field order.
@@ -318,6 +359,14 @@ with the repository or uploaded by the workflows.
 - x265: https://github.com/Multicorewareinc/x265
 - libvpx: https://chromium.googlesource.com/webm/libvpx
 - libaom: https://aomedia.googlesource.com/aom
+- SVT-AV1: https://gitlab.com/AOMediaCodec/SVT-AV1
+- dav1d: https://code.videolan.org/videolan/dav1d
+- LAME: https://lame.sourceforge.io/
+- zlib: https://zlib.net/
+- NVIDIA codec headers: https://github.com/FFmpeg/nv-codec-headers
+- AMD AMF headers: https://github.com/GPUOpen-LibrariesAndSDKs/AMF
+- Intel libvpl: https://github.com/intel/libvpl
+- Implib.so (generates the Linux VAAPI stubs): https://github.com/yugr/Implib.so
 - Opus: https://opus-codec.org/
 - uavs3d: https://github.com/uavs3/uavs3d
 - davs2-10bit: https://github.com/xatabhk/davs2-10bit

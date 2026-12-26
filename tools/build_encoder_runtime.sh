@@ -46,6 +46,7 @@ ENCODER_SOURCE="$ENCODER_WORK/encoder-src"
 ENCODER_BUILD="$ENCODER_WORK/encoder-build"
 ENCODER_PREFIX="$ENCODER_WORK/encoder-install"
 ENCODER_AR="${AR:-ar}"
+ENCODER_NM="${NM:-nm}"
 case "$ENCODER_PLATFORM" in
   # libvpx 的无版本号 darwin target 用于 iOS；macOS 必须使用带版本号的 target。
   macos) VPX_TARGET=$([[ "$ENCODER_ARCH" == "osx-x64" ]] && echo x86_64-darwin20-gcc || echo arm64-darwin20-gcc) ;;
@@ -132,14 +133,85 @@ if [[ "$ENCODER_MUSL_PROFILE" == true ]]; then
 fi
 encoder_cmake "$ENCODER_SOURCE/libaom-3.15.3" aom "${LIBAOM_CMAKE_FLAGS[@]}"
 
+encoder_source SVT-AV1-v4.3.0.tar.gz https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.gz \
+  95ce8fc2381ba707e65ac8b9b2e165915bfbe9cd4d2f7b0f58d64ce31bd98f6d SVT-AV1-v4.3.0
+# 链接时优化会让静态归档只含编译器中间码，换一套工具链就无法链接。
+SVTAV1_CMAKE=(-DLOG_QUIET=ON -DBUILD_APPS=OFF -DBUILD_TESTING=OFF -DSVT_AV1_LTO=OFF)
+if [[ "$ENCODER_ARCH" == "win-arm64" ]]; then
+  SVTAV1_CMAKE+=(-DENABLE_SVE=OFF -DENABLE_SVE2=OFF)
+fi
+encoder_cmake "$ENCODER_SOURCE/SVT-AV1-v4.3.0" svtav1 "${SVTAV1_CMAKE[@]}"
+
+# AV1 软件解码；FFmpeg 优先选用 libdav1d，速度明显快于 libaom。
+encoder_source dav1d-1.5.5.tar.xz https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz \
+  ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e dav1d-1.5.5
+meson setup "$ENCODER_BUILD/dav1d" "$ENCODER_SOURCE/dav1d-1.5.5" --buildtype=release --default-library=static \
+  --prefix="$ENCODER_PREFIX" --libdir=lib -Denable_tools=false -Denable_tests=false
+meson compile -C "$ENCODER_BUILD/dav1d" -j "$ENCODER_JOBS"
+meson install -C "$ENCODER_BUILD/dav1d"
+
+# MP3 编码；AVI 文件最常用的音频格式。
+encoder_source lame-4.1.tar.gz https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz \
+  9e429838b6f7d222c1c8b13aba22adf51a3dbb5e85ef835a1a9dc3d17967bb11 lame-4.1
+ENCODER_CC=cc
+LAME_HOST_ARGS=()
+if [[ "$ENCODER_PLATFORM" == windows ]]; then
+  ENCODER_CC=gcc
+fi
+if [[ "$ENCODER_ARCH" == "win-arm64" ]]; then
+  ENCODER_CC=clang
+  LAME_HOST_ARGS=(--host=aarch64-w64-mingw32)
+fi
+mkdir -p "$ENCODER_BUILD/lame"
+pushd "$ENCODER_BUILD/lame" >/dev/null
+CC="$ENCODER_CC" "$ENCODER_SOURCE/lame-4.1/configure" --prefix="$ENCODER_PREFIX" --libdir="$ENCODER_PREFIX/lib" \
+  --disable-shared --enable-static --with-pic --disable-frontend --disable-decoder --disable-gtktest \
+  ${LAME_HOST_ARGS[@]:+"${LAME_HOST_ARGS[@]}"}
+make -j "$ENCODER_JOBS"
+make install
+popd >/dev/null
+
+# zlib 用于 AVI 中的 TSCC、ZMBV、PNG 等编码，以及 MKV、MOV 的压缩数据。
+# 所有符号加 z_ 前缀，避免与使用方程序自带的 zlib 重复定义；FFmpeg 不使用 gz 文件接口。
+encoder_source zlib-1.3.2.tar.gz https://github.com/madler/zlib/releases/download/v1.3.2/zlib-1.3.2.tar.gz \
+  bb329a0a2cd0274d05519d61c667c062e06990d72e125ee2dfa8de64f0119d16 zlib-1.3.2
+mkdir -p "$ENCODER_BUILD/zlib"
+{ echo '#define Z_PREFIX'; cat "$ENCODER_SOURCE/zlib-1.3.2/zconf.h"; } > "$ENCODER_PREFIX/include/zconf.h"
+cp "$ENCODER_SOURCE/zlib-1.3.2/zlib.h" "$ENCODER_PREFIX/include/"
+ZLIB_OBJECTS=()
+for unit in adler32 compress crc32 deflate infback inffast inflate inftrees trees uncompr zutil; do
+  # Z_PREFIX 不处理 z_errmsg，单独改名，避免与使用方自带的 zlib（如 .NET）重复定义。
+  "$ENCODER_CC" -O2 -fPIC -DZ_PREFIX -Dz_errmsg=z_z_errmsg -c "$ENCODER_SOURCE/zlib-1.3.2/$unit.c" -o "$ENCODER_BUILD/zlib/$unit.o"
+  ZLIB_OBJECTS+=("$ENCODER_BUILD/zlib/$unit.o")
+done
+"$ENCODER_AR" rcs "$ENCODER_PREFIX/lib/libz.a" "${ZLIB_OBJECTS[@]}"
+if "$ENCODER_NM" -g "$ENCODER_PREFIX/lib/libz.a" | grep -E ' [TDBRSC] _?(z_errmsg$|[a-y])'; then
+  echo 'zlib symbols without a prefix would clash with other copies of zlib.' >&2
+  exit 1
+fi
+cat > "$ENCODER_PREFIX/lib/pkgconfig/zlib.pc" <<PC
+prefix=$ENCODER_PREFIX
+libdir=\${prefix}/lib
+includedir=\${prefix}/include
+Name: zlib
+Description: zlib compression library
+Version: 1.3.2
+Libs: -L\${libdir} -lz
+Cflags: -I\${includedir}
+PC
+
 SOFTWARE_ENCODERS="mjpeg,bmp,tiff,gif,ass,movtext,subrip,webvtt,dvbsub,dvdsub"
 SOFTWARE_ENCODERS+=",mpeg1video,mpeg2video,mpeg4,ffv1,huffyuv,ffvhuff,utvideo,prores_ks,dnxhd,rawvideo"
+# AVI 文件常见的编码；VC-1 在 FFmpeg 中只有解码器。
+SOFTWARE_ENCODERS+=",msmpeg4v2,msmpeg4v3,wmv1,wmv2,cinepak,dvvideo,magicyuv,cfhd,zmbv"
+SOFTWARE_ENCODERS+=",libmp3lame,adpcm_ms,adpcm_ima_wav,wmav1,wmav2"
 SOFTWARE_ENCODERS+=",aac,ac3,ac3_fixed,eac3,mp2,mp2fixed,alac,flac,wavpack,tta"
 SOFTWARE_ENCODERS+=",pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be"
 SOFTWARE_ENCODERS+=",pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be,pcm_alaw,pcm_mulaw"
-SOFTWARE_ENCODERS+=",libopus,libvpx_vp8,libvpx_vp9,libaom_av1"
-SOFTWARE_ENCODER_FLAGS=(--enable-libopus --enable-libvpx --enable-libaom)
-ENCODER_ARCHIVES=(opus vpx aom)
+SOFTWARE_ENCODERS+=",libopus,libvpx_vp8,libvpx_vp9,libaom_av1,libsvtav1"
+SOFTWARE_ENCODER_FLAGS=(--enable-libopus --enable-libvpx --enable-libaom --enable-libsvtav1 --enable-libdav1d
+  --enable-libmp3lame --enable-zlib)
+ENCODER_ARCHIVES=(opus vpx aom SvtAv1Enc dav1d mp3lame z)
 if [[ "$ENCODER_FLAVOR" == gpl ]]; then
   encoder_source x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.gz \
     https://codeload.github.com/mirror/x264/tar.gz/b35605ace3ddf7c1a5d67a2eb553f034aef41d55 \
@@ -228,7 +300,9 @@ fi
 } > "$ENCODER_PREFIX/ffmpeg-options.sh"
 cat > "$ENCODER_PREFIX/versions.txt" <<VERSIONS
 Software encoders: $SOFTWARE_ENCODERS
-Encoder dependencies (static): libvpx 1.17.0, libaom 3.15.3, Opus 1.6.1
+Encoder dependencies (static): libvpx 1.17.0, libaom 3.15.3, SVT-AV1 4.3.0, Opus 1.6.1, LAME 4.1
+AV1 decoder dependency (static): dav1d 1.5.5
+Compression library (static): zlib 1.3.2
 VERSIONS
 if [[ "$ENCODER_ARCH" == "win-arm64" ]]; then
   cat >> "$ENCODER_PREFIX/versions.txt" <<VERSIONS

@@ -120,7 +120,7 @@ end:
 
 int main(int argc, char **argv)
 {
-    const char *names[] = {"cavs", "libdra", "libdavs2", "libuavs3d"};
+    const char *names[] = {"cavs", "libdra", "libdavs2", "libuavs3d", "libdav1d", "vc1", "camtasia", "zmbv", "png"};
     AVFormatContext *input = NULL;
     AVCodecContext *decoder = NULL;
     const AVCodec *codec = NULL;
