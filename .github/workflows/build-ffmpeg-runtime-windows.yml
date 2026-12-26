@@ -40,6 +40,7 @@ jobs:
             git
             make
             patch
+            perl
             unzip
             zip
             mingw-w64-x86_64-binutils
@@ -128,6 +129,7 @@ jobs:
             git
             make
             patch
+            perl
             unzip
             zip
             mingw-w64-clang-aarch64-clang
