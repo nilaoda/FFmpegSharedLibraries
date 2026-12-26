@@ -45,6 +45,9 @@ dependency_roots=(encoder-install subtitle-install disc-install uavs3d-install)
 if [[ "$license_flavor" == gpl ]]; then
   dependency_roots+=(davs2-install)
 fi
+if compgen -G "$work_root/hwaccel-install/lib/*.a" >/dev/null; then
+  dependency_roots+=(hwaccel-install)
+fi
 for root in "${dependency_roots[@]}"; do
   for archive in "$work_root/$root/lib/"*.a; do
     name="${archive##*/}"
@@ -105,6 +108,14 @@ for flag in "${extra_flags[@]}"; do
       # Require the bundled static archive even if the consumer has an import library.
       link_flags+=(-Wl,-l:libiconv.a)
       ;;
+    windows:-lmfuuid|windows:-lstrmiids)
+      # Media Foundation 的接口标识只存在于工具链的静态归档，随包提供，使用方不必另外链接。
+      name="lib${flag#-l}.a"
+      if [[ ! -f "$stage/lib/$name" ]]; then
+        cp "$("$([[ "$target_arch" == win-arm64 ]] && echo clang || echo gcc)" -print-file-name="$name")" "$stage/lib/$name"
+      fi
+      link_flags+=("$flag")
+      ;;
     windows:/*|windows:[a-zA-Z]:[\\/]*)
       echo "Unexpected absolute library path for static package: $flag" >&2
       exit 1
@@ -153,6 +164,9 @@ EOF
     sed -n 's/^FFMPEG_CONFIGURATION=/Configure flags: /p' "$config_mak"
   fi
   cat "$work_root/encoder-install/versions.txt" "$work_root/subtitle-install/versions.txt"
+  if [[ "$platform" != linux-musl ]]; then
+    cat "$work_root/hwaccel-install/versions.txt"
+  fi
   if [[ "$platform" == linux-musl ]]; then
     cat "$work_root/musl-toolchain-manifest.txt"
     echo "Static consumer link flags: ${link_flags[*]}"

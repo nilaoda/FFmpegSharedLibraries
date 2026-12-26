@@ -63,6 +63,8 @@ static int verify_video_encoder(const char *name, enum AVPixelFormat format, int
         av_dict_set(&options, "deadline", "realtime", 0);
         av_dict_set(&options, "cpu-used", "8", 0);
         av_dict_set(&options, "lag-in-frames", "0", 0);
+    } else if (!strcmp(name, "libsvtav1")) {
+        av_dict_set(&options, "preset", "10", 0);
     } else if (codec->id == AV_CODEC_ID_AV1) {
         av_dict_set(&options, "usage", "realtime", 0);
         av_dict_set(&options, "cpu-used", "8", 0);
@@ -74,7 +76,7 @@ static int verify_video_encoder(const char *name, enum AVPixelFormat format, int
     ret = avcodec_parameters_from_context(parameters, encoder);
     if (ret < 0)
         goto end;
-    decode_codec = codec->id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("libaom-av1")
+    decode_codec = codec->id == AV_CODEC_ID_AV1 ? avcodec_find_decoder_by_name("libdav1d")
                                               : avcodec_find_decoder(codec->id);
     decoder = avcodec_alloc_context3(decode_codec);
     if (!decode_codec || !decoder) {
@@ -239,10 +241,12 @@ static int verify_encoders(void)
     const char *required[] = {
         "mjpeg", "bmp", "tiff", "gif", "ass", "mov_text", "subrip", "webvtt", "dvbsub", "dvdsub",
         "mpeg1video", "mpeg2video", "mpeg4", "ffv1", "huffyuv", "ffvhuff", "utvideo", "prores_ks", "dnxhd", "rawvideo",
+        "msmpeg4v2", "msmpeg4", "wmv1", "wmv2", "cinepak", "dvvideo", "magicyuv", "cfhd", "zmbv",
+        "libmp3lame", "adpcm_ms", "adpcm_ima_wav", "wmav1", "wmav2",
         "aac", "ac3", "ac3_fixed", "eac3", "mp2", "mp2fixed", "alac", "flac", "wavpack", "tta",
         "pcm_s8", "pcm_u8", "pcm_s16le", "pcm_s16be", "pcm_s24le", "pcm_s24be", "pcm_s32le", "pcm_s32be",
         "pcm_f32le", "pcm_f32be", "pcm_f64le", "pcm_f64be", "pcm_alaw", "pcm_mulaw",
-        "libopus", "libvpx", "libvpx-vp9", "libaom-av1", "libx264", "libx264rgb", "libx265"
+        "libopus", "libvpx", "libvpx-vp9", "libaom-av1", "libsvtav1", "libx264", "libx264rgb", "libx265"
     };
     int failed = 0;
     for (unsigned i = 0; i < sizeof(required) / sizeof(required[0]); ++i) {
@@ -262,12 +266,14 @@ static int verify_encoders(void)
         {"libx264", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE}, {"libx264", AV_PIX_FMT_YUV420P10LE, 10, AV_FIELD_PROGRESSIVE},
         {"libx265", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE}, {"libx265", AV_PIX_FMT_YUV420P10LE, 10, AV_FIELD_PROGRESSIVE},
         {"libx265", AV_PIX_FMT_YUV420P12LE, 12, AV_FIELD_PROGRESSIVE}, {"mpeg2video", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE},
+        {"msmpeg4", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE}, {"wmv2", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE},
         {"libvpx", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE}, {"libvpx-vp9", AV_PIX_FMT_YUV420P10LE, 10, AV_FIELD_PROGRESSIVE},
         {"libaom-av1", AV_PIX_FMT_YUV420P10LE, 10, AV_FIELD_PROGRESSIVE},
+        {"libsvtav1", AV_PIX_FMT_YUV420P, 8, AV_FIELD_PROGRESSIVE}, {"libsvtav1", AV_PIX_FMT_YUV420P10LE, 10, AV_FIELD_PROGRESSIVE},
         {"libx264", AV_PIX_FMT_YUV420P, 8, AV_FIELD_TT}, {"libx264", AV_PIX_FMT_YUV420P, 8, AV_FIELD_BB},
         {"mpeg2video", AV_PIX_FMT_YUV420P, 8, AV_FIELD_TT}, {"mpeg2video", AV_PIX_FMT_YUV420P, 8, AV_FIELD_BB}
     };
-    const char *audio[] = {"aac", "ac3", "mp2", "libopus", "flac"};
+    const char *audio[] = {"aac", "ac3", "mp2", "libopus", "flac", "libmp3lame", "adpcm_ms", "wmav2"};
     for (unsigned i = 0; i < sizeof(videos) / sizeof(videos[0]); ++i)
         failed |= verify_video_encoder(videos[i].name, videos[i].format, videos[i].depth, videos[i].field_order);
     for (unsigned i = 0; i < sizeof(audio) / sizeof(audio[0]); ++i)

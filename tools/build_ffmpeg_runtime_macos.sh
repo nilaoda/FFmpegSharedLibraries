@@ -68,6 +68,7 @@ FFMPEG_DAVS2_RESET_PATCH_PATH="$REPO_ROOT/patches/ffmpeg/0008-libdavs2-reset-ref
 FFMPEG_LIBASS_EMBED_PATCH_PATH="$REPO_ROOT/patches/ffmpeg/0005-embed-libass-in-avfilter.patch"
 SUBTITLE_INSTALL_ROOT="$WORK_ROOT/subtitle-install"
 ENCODER_INSTALL_ROOT="$WORK_ROOT/encoder-install"
+HWACCEL_INSTALL_ROOT="$WORK_ROOT/hwaccel-install"
 DISC_INSTALL_ROOT="$WORK_ROOT/disc-install"
 FFMPEG_DISC_EMBED_PATCH_PATH="$REPO_ROOT/patches/ffmpeg/0007-embed-disc-libraries-in-avformat.patch"
 INSTALL_ROOT="$WORK_ROOT/install"
@@ -299,8 +300,10 @@ bash "$SCRIPT_DIR/embed_discs.sh" "$SOURCE_DIR" "$DISC_INSTALL_ROOT" "$LICENSE_F
 
 PKG_CONFIG_BIN="$PKG_CONFIG_BIN" bash "$SCRIPT_DIR/build_encoder_runtime.sh" macos "$LICENSE_FLAVOR" "$WORK_ROOT" "$CPU_COUNT" "$TARGET_ARCH"
 source "$ENCODER_INSTALL_ROOT/ffmpeg-options.sh"
+bash "$SCRIPT_DIR/build_hwaccel_runtime.sh" macos "$WORK_ROOT" "$CPU_COUNT" "$TARGET_ARCH"
+source "$HWACCEL_INSTALL_ROOT/ffmpeg-options.sh"
 
-PKG_CONFIG_PATH_ENTRIES=("$ENCODER_INSTALL_ROOT/lib/pkgconfig" "$UAVS3D_INSTALL_ROOT/lib/pkgconfig" "$SUBTITLE_INSTALL_ROOT/lib/pkgconfig" "$DISC_INSTALL_ROOT/lib/pkgconfig")
+PKG_CONFIG_PATH_ENTRIES=("$ENCODER_INSTALL_ROOT/lib/pkgconfig" "$HWACCEL_INSTALL_ROOT/lib/pkgconfig" "$UAVS3D_INSTALL_ROOT/lib/pkgconfig" "$SUBTITLE_INSTALL_ROOT/lib/pkgconfig" "$DISC_INSTALL_ROOT/lib/pkgconfig")
 CPPFLAGS_ENTRIES=("-I$ENCODER_INSTALL_ROOT/include" "-I$UAVS3D_INSTALL_ROOT/include")
 
 if [[ "$ENABLE_LIBDAVS2" == true ]]; then
@@ -349,7 +352,7 @@ if [[ "$LICENSE_FLAVOR" == "gpl" ]]; then
   CONFIGURE_FLAGS+=(--enable-gpl --enable-version3 --enable-libdvdread --enable-libdvdnav)
 fi
 
-CONFIGURE_FLAGS+=("${SOFTWARE_ENCODER_FLAGS[@]}")
+CONFIGURE_FLAGS+=("${SOFTWARE_ENCODER_FLAGS[@]}" "${HARDWARE_FLAGS[@]}")
 CONFIGURE_FLAGS+=(--enable-libuavs3d)
 if [[ "$ENABLE_LIBDAVS2" == true ]]; then
   CONFIGURE_FLAGS+=(--enable-libdavs2)
@@ -364,7 +367,7 @@ if ! ./configure "${CONFIGURE_FLAGS[@]}"; then
   fi
   exit 1
 fi
-bash "$SCRIPT_DIR/verify_encoder_config.sh" config_components.h "$SOFTWARE_ENCODERS"
+bash "$SCRIPT_DIR/verify_encoder_config.sh" config_components.h "$SOFTWARE_ENCODERS${HARDWARE_ENCODERS:+,$HARDWARE_ENCODERS}" "$HARDWARE_CONFIG"
 make -j"$CPU_COUNT"
 make install
 
@@ -428,7 +431,7 @@ done
     echo "libdavs2 reference management: upstream DPB lifetime rules"
   fi
   cat "$SUBTITLE_INSTALL_ROOT/versions.txt"
-  cat "$ENCODER_INSTALL_ROOT/versions.txt"
+  cat "$ENCODER_INSTALL_ROOT/versions.txt" "$HWACCEL_INSTALL_ROOT/versions.txt"
   echo "Built on: $(date -u +"%Y-%m-%dT%H:%M:%SZ")"
   echo
   echo "Configure flags:"

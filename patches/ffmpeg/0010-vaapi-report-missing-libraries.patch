@@ -1,0 +1,62 @@
+--- a/libavutil/hwcontext_vaapi.c
++++ b/libavutil/hwcontext_vaapi.c
+@@ -31,6 +31,7 @@
+ #   include <va/va_x11.h>
+ #endif
+ #if HAVE_VAAPI_DRM
++#   include <dlfcn.h>
+ #   include <va/va_drm.h>
+ #endif
+ 
+@@ -1709,6 +1710,28 @@
+     return 0;
+ }
+ 
++#if HAVE_VAAPI_DRM
++/* libva and libdrm are linked through stubs that load the real libraries on
++ * the first call and abort when they are missing.  Check for them before any
++ * call so that systems without VAAPI get an ordinary error instead. */
++static int vaapi_check_libraries(AVHWDeviceContext *ctx)
++{
++    static const char *const names[] = {
++        "libdrm.so.2", "libva.so.2", "libva-drm.so.2"
++    };
++
++    for (int i = 0; i < FF_ARRAY_ELEMS(names); i++) {
++        void *library = dlopen(names[i], RTLD_LAZY | RTLD_LOCAL);
++        if (!library) {
++            av_log(ctx, AV_LOG_ERROR, "VAAPI is not available: %s\n", dlerror());
++            return AVERROR(ENOSYS);
++        }
++        dlclose(library);
++    }
++    return 0;
++}
++#endif
++
+ static int vaapi_device_create(AVHWDeviceContext *ctx, const char *device,
+                                AVDictionary *opts, int flags)
+ {
+@@ -1716,6 +1739,12 @@
+     VADisplay display = NULL;
+     const AVDictionaryEntry *ent;
+     int try_drm, try_x11, try_win32, try_all av_unused;
++
++#if HAVE_VAAPI_DRM
++    int ret = vaapi_check_libraries(ctx);
++    if (ret < 0)
++        return ret;
++#endif
+ 
+     priv = av_mallocz(sizeof(*priv));
+     if (!priv)
+@@ -1997,6 +2026,9 @@
+         VADisplay *display;
+         VAAPIDevicePriv *priv;
+         int fd;
++        int ret = vaapi_check_libraries(ctx);
++        if (ret < 0)
++            return ret;
+ 
+         if (src_hwctx->fd < 0) {
+             av_log(ctx, AV_LOG_ERROR, "DRM instance requires an associated "

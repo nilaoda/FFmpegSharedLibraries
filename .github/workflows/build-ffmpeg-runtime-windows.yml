@@ -83,6 +83,28 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Check hardware codecs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        shell: msys2 {0}
+        run: |
+          ROOT="$(cygpath -u "$RUNNER_TEMP/$WORK_ROOT_DIR")"
+          CHECK="$(cygpath -u "$RUNNER_TEMP/hardware-check")"
+          mkdir -p "$CHECK"
+          unzip -qo "$ROOT/artifacts/ffmpeg-runtime-win64-$LICENSE_FLAVOR-shared-$FFMPEG_VERSION.zip" -d "$CHECK"
+          gcc -O2 -Wall -Wextra -Wno-sign-compare -I"$ROOT/install/include" tools/verify_hardware.c \
+            -L"$ROOT/install/lib" -lavcodec -lavutil -lm -o "$CHECK/verify_hardware.exe"
+          "$CHECK/verify_hardware.exe"
+
+      - name: Upload hardware check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardware-check-win64
+          path: ${{ runner.temp }}/hardware-check
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Verify static ZIP
         id: verify-static
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
@@ -186,6 +208,28 @@ jobs:
           name: ffmpeg-runtime-win-arm64-${{ env.LICENSE_FLAVOR }}-shared-${{ env.FFMPEG_VERSION }}
           path: ${{ runner.temp }}\ffmpeg-runtime-build\artifacts\ffmpeg-runtime-win-arm64-${{ env.LICENSE_FLAVOR }}-shared-${{ env.FFMPEG_VERSION }}.zip
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Check hardware codecs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        shell: msys2 {0}
+        run: |
+          ROOT="$(cygpath -u "$RUNNER_TEMP/$WORK_ROOT_DIR")"
+          CHECK="$(cygpath -u "$RUNNER_TEMP/hardware-check")"
+          mkdir -p "$CHECK"
+          unzip -qo "$ROOT/artifacts/ffmpeg-runtime-win-arm64-$LICENSE_FLAVOR-shared-$FFMPEG_VERSION.zip" -d "$CHECK"
+          clang -O2 -Wall -Wextra -Wno-sign-compare -I"$ROOT/install/include" tools/verify_hardware.c \
+            -L"$ROOT/install/lib" -lavcodec -lavutil -lm -o "$CHECK/verify_hardware.exe"
+          "$CHECK/verify_hardware.exe"
+
+      - name: Upload hardware check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardware-check-win-arm64
+          path: ${{ runner.temp }}/hardware-check
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Verify static ZIP

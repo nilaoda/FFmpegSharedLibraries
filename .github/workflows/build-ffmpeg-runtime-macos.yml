@@ -85,6 +85,27 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      - name: Check hardware codecs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          ROOT="$RUNNER_TEMP/$WORK_ROOT_DIR"
+          CHECK="$RUNNER_TEMP/hardware-check"
+          mkdir -p "$CHECK"
+          unzip -qo "$ROOT/artifacts/ffmpeg-runtime-${{ matrix.arch }}-$LICENSE_FLAVOR-shared-$FFMPEG_VERSION.zip" -d "$CHECK"
+          clang -O2 -Wall -Wextra -Wno-sign-compare -I"$ROOT/install/include" tools/verify_hardware.c \
+            "$CHECK/libavcodec.63.dylib" "$CHECK/libavutil.61.dylib" -o "$CHECK/verify_hardware"
+          "$CHECK/verify_hardware"
+
+      - name: Upload hardware check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardware-check-${{ matrix.arch }}
+          path: ${{ runner.temp }}/hardware-check
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Verify static ZIP
         id: verify-static
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}

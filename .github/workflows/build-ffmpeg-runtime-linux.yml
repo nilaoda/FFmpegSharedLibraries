@@ -35,6 +35,8 @@ jobs:
             nasm \
             python3-venv \
             gperf \
+            libdrm-dev \
+            libva-dev \
             fonts-dejavu-core \
             ninja-build \
             patchelf \
@@ -89,6 +91,31 @@ jobs:
           name: ffmpeg-runtime-${{ matrix.arch }}-${{ env.LICENSE_FLAVOR }}-shared-${{ env.FFMPEG_VERSION }}
           path: ${{ runner.temp }}/ffmpeg-runtime-build/artifacts/ffmpeg-runtime-${{ matrix.arch }}-${{ env.LICENSE_FLAVOR }}-shared-${{ env.FFMPEG_VERSION }}.zip
           if-no-files-found: error
+          retention-days: 14
+
+      - name: Check hardware codecs
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        continue-on-error: true
+        run: |
+          ROOT="$RUNNER_TEMP/$WORK_ROOT_DIR"
+          CHECK="$RUNNER_TEMP/hardware-check"
+          mkdir -p "$CHECK"
+          unzip -qo "$ROOT/artifacts/ffmpeg-runtime-${{ matrix.arch }}-$LICENSE_FLAVOR-shared-$FFMPEG_VERSION.zip" -d "$CHECK"
+          gcc -O2 -Wall -Wextra -Wno-sign-compare -I"$ROOT/install/include" tools/verify_hardware.c \
+            "$CHECK/libavcodec.so.63" "$CHECK/libavutil.so.61" -lm \
+            -Wl,-rpath,'$ORIGIN' -Wl,-rpath-link,"$CHECK" -o "$CHECK/verify_hardware"
+          echo "== 构建系统，已安装 libva"
+          "$CHECK/verify_hardware" || true
+          echo "== 没有安装 libva 和 libdrm 的系统"
+          docker run --rm -v "$CHECK:/check:ro" ubuntu:24.04 sh -c 'apt-get update -qq; apt-get install -y -qq libstdc++6 >/dev/null; ls /usr/lib/*/libva* 2>&1; /check/verify_hardware -v 2>&1 | grep -v "^\[lib"'
+
+      - name: Upload hardware check
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hardware-check-${{ matrix.arch }}
+          path: ${{ runner.temp }}/hardware-check
+          if-no-files-found: warn
           retention-days: 14
 
       - name: Verify static ZIP

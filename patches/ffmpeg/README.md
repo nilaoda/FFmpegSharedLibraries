@@ -179,3 +179,11 @@ EOF output continues through the separate delayed-frame drain path.
 
 The dependency retains upstream DPB allocation rules. A reference with no active
 worker can still be required by a later picture and must not be recycled early.
+
+## VAAPI library check
+
+`0010-vaapi-report-missing-libraries.patch` is applied to the glibc and musl Linux
+sources and has no effect when VAAPI is disabled. The Linux runtimes call `libva`,
+`libva-drm` and `libdrm` through stubs that load them on first use and terminate
+the process if a library is missing. Opening a VAAPI device therefore checks all
+three libraries first and returns `AVERROR(ENOSYS)` when one cannot be loaded.
